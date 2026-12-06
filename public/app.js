@@ -465,11 +465,15 @@ async function renderAdmin() {
       <div style="margin-top:12px"><button>إنشاء الحساب</button></div><p id="auth-msg"></p></form>`;
     return;
   }
+  const _p = location.pathname;
+  if (_p === '/admin/forgot') { await renderForgot(); return; }
+  if (_p === '/admin/reset') { await renderReset(); return; }
   if (!token) {
     app.innerHTML = `<h1>تسجيل الدخول للوحة التحكم</h1>
       <form onsubmit="doLogin(event)"><label>اسم المستخدم</label><input name="username" required>
       <label>كلمة المرور</label><input name="password" type="password" required>
-      <div style="margin-top:12px"><button>دخول</button></div><p id="auth-msg"></p></form>`;
+      <div style="margin-top:12px"><button>دخول</button></div><p id="auth-msg"></p></form>
+      <p class="muted"><a href="/admin/forgot">نسيت كلمة المرور؟</a></p>`;
     return;
   }
   try { ADMIN = await api('/api/admin'); } catch (e) { token = ''; localStorage.removeItem('pw_token'); renderAdmin(); return; }
@@ -1764,6 +1768,80 @@ async function deleteScholarship(id) { if (!confirm('حذف هذه المنحة 
 async function doSetup(e) { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); try { const d = await api('/api/auth/setup', { method: 'POST', body: JSON.stringify(f) }); token = d.token; localStorage.setItem('pw_token', token); navAuthed = true; renderNavAuth(); renderAdmin(); } catch (err) { $('#auth-msg').textContent = err.message; } }
 async function doLogin(e) { e.preventDefault(); const f = Object.fromEntries(new FormData(e.target)); try { const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify(f) }); token = d.token; localStorage.setItem('pw_token', token); navAuthed = true; renderNavAuth(); renderAdmin(); } catch (err) { $('#auth-msg').textContent = 'خطأ في الدخول: ' + err.message + (err.message === 'locked' ? ' — الحساب مقفل 15 دقيقة.' : ''); } }
 function doLogout() { api('/api/auth/logout', { method: 'POST' }).catch(() => {}); token = ''; localStorage.removeItem('pw_token'); navAuthed = false; renderNavAuth(); go('/'); }
+async function renderForgot() {
+  const app = $('#app');
+  let st = { smtp_configured: false, email_configured: false };
+  try { st = await api('/api/auth/forgot-status'); } catch {}
+  if (!st.smtp_configured) {
+    app.innerHTML = `<h1>نسيت كلمة المرور؟</h1><p>إرسال البريد غير مضبوط على هذا الموقع بعد — لازم مالك الموقع يضبط إعدادات SMTP أولاً (راجع ملف README قسم إعداد البريد، أو <code>.env.example</code>).</p><p><a href="/admin">رجوع لتسجيل الدخول ←</a></p>`;
+    return;
+  }
+  if (!st.email_configured) {
+    app.innerHTML = `<h1>نسيت كلمة المرور؟</h1><p>البريد الإلكتروني لمالك الموقع غير مضبوط بعد — اضبطه من إعدادات الموقع أولاً، وبعدها تقدر تطلب إعادة تعيين.</p><p><a href="/admin">رجوع لتسجيل الدخول ←</a></p>`;
+    return;
+  }
+  app.innerHTML = `<h1>نسيت كلمة المرور؟</h1><p class="muted">هنبعت رابط وكود إعادة تعيين على بريد مالك الموقع. الرابط والكود صالحين لمدة ساعة، وبيستخدموا مرة واحدة.</p>
+    <form onsubmit="doForgot(event)"><label>اسم المستخدم</label><input name="username" required>
+    <div style="margin-top:12px"><button>أرسل رابط وكود إعادة التعيين</button></div><p id="auth-msg"></p></form>
+    <p class="muted">وصلك الكود؟ <a href="/admin/reset">أدخل الكود هنا ←</a></p>`;
+}
+async function doForgot(e) {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const msg = $('#auth-msg');
+  try {
+    await api('/api/auth/forgot', { method: 'POST', body: JSON.stringify(f) });
+    if (msg) msg.textContent = 'لو اسم المستخدم صحيح، هتوصلك رسالة على البريد فيها رابط وكود إعادة التعيين (صالحين لمدة ساعة).';
+  } catch (err) {
+    if (msg) msg.textContent = err.message === 'too_many_requests' ? 'محاولات كتيرة — جرّب بعد ساعة.' : err.message === 'smtp_not_configured' ? 'إرسال البريد غير مضبوط على هذا الموقع.' : 'حصل خطأ — جرّب تاني.';
+  }
+}
+async function renderReset() {
+  const app = $('#app');
+  const token = new URLSearchParams(location.search).get('token') || '';
+  if (token) {
+    let valid = false;
+    try { await api('/api/auth/reset/verify?token=' + encodeURIComponent(token)); valid = true; } catch {}
+    if (!valid) {
+      app.innerHTML = `<h1>إعادة تعيين كلمة المرور</h1><p>الرابط غير صالح أو منتهي — اطلب رابط جديد من صفحة <a href="/admin/forgot">نسيت كلمة المرور</a>.</p>`;
+      return;
+    }
+    app.innerHTML = `<h1>إعادة تعيين كلمة المرور</h1>
+      <form onsubmit="doReset(event)"><input type="hidden" name="token" value="${esc(token)}">
+      <label>كلمة المرور الجديدة</label><input name="newPassword" type="password" required minlength="8">
+      <label>تأكيد كلمة المرور</label><input name="confirm" type="password" required minlength="8">
+      <div style="margin-top:12px"><button>تعيين كلمة المرور الجديدة</button></div><p id="auth-msg"></p></form>`;
+    return;
+  }
+  app.innerHTML = `<h1>إعادة تعيين كلمة المرور</h1><p class="muted">أدخل اسم المستخدم والكود المكوّن من 6 أرقام اللي وصلك على البريد.</p>
+    <form onsubmit="doResetCode(event)"><label>اسم المستخدم</label><input name="username" required>
+    <label>الكود (6 أرقام)</label><input name="code" required minlength="6" maxlength="6" inputmode="numeric" pattern="[0-9]{6}">
+    <div style="margin-top:12px"><button>تحقق من الكود</button></div><p id="auth-msg"></p></form>
+    <div id="reset-form-slot"></div>`;
+}
+async function doResetCode(e) {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const msg = $('#auth-msg');
+  try {
+    await api('/api/auth/reset/code', { method: 'POST', body: JSON.stringify(f) });
+    $('#reset-form-slot').innerHTML = `<form onsubmit="doReset(event)" style="margin-top:16px"><input type="hidden" name="username" value="${esc(f.username)}"><input type="hidden" name="code" value="${esc(f.code)}">
+      <label>كلمة المرور الجديدة</label><input name="newPassword" type="password" required minlength="8">
+      <label>تأكيد كلمة المرور</label><input name="confirm" type="password" required minlength="8">
+      <div style="margin-top:12px"><button>تعيين كلمة المرور الجديدة</button></div><p id="auth-msg2"></p></form>`;
+    if (msg) msg.textContent = 'الكود صحيح — اختر كلمة المرور الجديدة.';
+  } catch (err) { if (msg) msg.textContent = 'الكود غير صحيح أو منتهي.'; }
+}
+async function doReset(e) {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const msg = $('#auth-msg2') || $('#auth-msg');
+  if (f.newPassword !== f.confirm) { if (msg) msg.textContent = 'كلمتا المرور غير متطابقتين.'; return; }
+  try {
+    await api('/api/auth/reset', { method: 'POST', body: JSON.stringify(f) });
+    $('#app').innerHTML = `<h1>تم تغيير كلمة المرور</h1><p>تم تعيين كلمة المرور الجديدة بنجاح. <a href="/admin">سجّل الدخول بالكلمة الجديدة ←</a></p>`;
+  } catch (err) { if (msg) msg.textContent = err.message === 'new_password_min_8' ? 'كلمة المرور لازم تكون 8 أحرف على الأقل.' : 'الرابط أو الكود غير صالح أو منتهي.'; }
+}
 async function pickTheme(v) { await api('/api/admin/settings', { method: 'POST', body: JSON.stringify({ theme: v }) }); await loadSite(); await refreshAdmin(); }
 async function saveThemeCustom(e) {
   e.preventDefault(); const f = Object.fromEntries(new FormData(e.target));

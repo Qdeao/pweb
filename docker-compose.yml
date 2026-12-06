@@ -7,6 +7,14 @@ services:
       - "3000:3000"
     environment:
       - PORT=3000
+      # Optional: password-reset email (see .env.example — copy it to .env).
+      # Empty values mean "not configured" and the forgot-password page says so.
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASS=${SMTP_PASS:-}
+      - SMTP_FROM=${SMTP_FROM:-}
+      - SMTP_SECURE=${SMTP_SECURE:-}
     volumes:
       - website-data:/app/data
 

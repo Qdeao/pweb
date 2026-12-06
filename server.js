@@ -8,6 +8,30 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
+// Email sending for "forgot password", configured by the site owner via env vars
+// (SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM). Nothing is tied
+// to the developer's email — every site uses its own SMTP account.
+const SMTP = {
+  host: process.env.SMTP_HOST || '',
+  port: parseInt(process.env.SMTP_PORT || '587', 10),
+  secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : parseInt(process.env.SMTP_PORT || '587', 10) === 465,
+  user: process.env.SMTP_USER || '',
+  pass: process.env.SMTP_PASS || '',
+  from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
+};
+const smtpConfigured = () => !!(SMTP.host && SMTP.user && SMTP.pass);
+let mailer = null;
+function getMailer() {
+  if (!smtpConfigured()) return null;
+  if (!mailer) {
+    let nm;
+    try { nm = require('nodemailer'); } catch { return null; }
+    mailer = nm.createTransport({ host: SMTP.host, port: SMTP.port, secure: SMTP.secure, auth: { user: SMTP.user, pass: SMTP.pass } });
+  }
+  return mailer;
+}
+function sha256hex(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
+
 const PORT = parseInt(process.env.PORT || '3000', 10);
 const DATA_DIR = path.join(__dirname, 'data');
 fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -52,6 +76,13 @@ CREATE TABLE IF NOT EXISTS admin_sessions (
   token TEXT PRIMARY KEY, username TEXT NOT NULL,
   expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS password_resets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE, code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_password_resets_expires ON password_resets (expires_at);
 CREATE TABLE IF NOT EXISTS visits (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   created_at INTEGER NOT NULL,
@@ -532,6 +563,97 @@ app.post('/api/auth/change', requireAuth, (req, res) => {
   } else {
     db.prepare('UPDATE admin_auth SET username=? WHERE id=1').run(username);
   }
+  res.json({ ok: true });
+});
+
+// ---------- forgot password (reset via email: link OR 6-digit code) ----------
+// The site owner configures their own SMTP (see .env.example / README).
+// Tokens and codes are stored only as SHA-256 hashes, expire after 1 hour,
+// and are single-use. Responses never reveal whether a username exists.
+// Forgot-request rate limit: max 5 per hour per (IP + username).
+const forgotHits = new Map();
+function forgotAllowed(req, username) {
+  const now = Date.now();
+  const key = req.ip + ':' + String(username || '').toLowerCase();
+  const list = (forgotHits.get(key) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (list.length >= 5) return false;
+  list.push(now); forgotHits.set(key, list); return true;
+}
+app.get('/api/auth/forgot-status', (req, res) => {
+  const s = getSettings();
+  res.json({ smtp_configured: smtpConfigured(), email_configured: !!s.email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s.email) });
+});
+app.post('/api/auth/forgot', async (req, res) => {
+  const { username } = req.body || {};
+  if (!username || typeof username !== 'string') return res.json({ ok: true });
+  if (!forgotAllowed(req, username)) return res.status(429).json({ error: 'too_many_requests' });
+  if (!smtpConfigured()) return res.status(503).json({ error: 'smtp_not_configured' });
+  const row = db.prepare('SELECT * FROM admin_auth WHERE id=1').get();
+  const settings = getSettings();
+  const ownerEmail = String(settings.email || '');
+  // Always answer the same way: never reveal whether the username exists.
+  if (!row || username !== row.username || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) {
+    return res.json({ ok: true });
+  }
+  try { db.prepare('DELETE FROM password_resets WHERE expires_at < ? OR used=1').run(Date.now()); } catch {}
+  try { db.prepare('DELETE FROM password_resets WHERE username=? AND used=0').run(row.username); } catch {}
+  const token = crypto.randomBytes(32).toString('hex');
+  const code = String(crypto.randomInt(100000, 1000000));
+  const expiresAt = Date.now() + 60 * 60 * 1000;
+  db.prepare('INSERT INTO password_resets (username, token_hash, code_hash, expires_at, used, created_at) VALUES (?,?,?,?,0,?)')
+    .run(row.username, sha256hex(token), sha256hex(code), expiresAt, Date.now());
+  const base = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim() + '://' + (req.headers.host || ('localhost:' + PORT));
+  const link = base + '/admin/reset?token=' + token;
+  const siteName = settings.site_name || 'الموقع';
+  const subject = `إعادة تعيين كلمة مرور لوحة التحكم — ${siteName}`;
+  const text = `أهلاً،\n\nوصلنا طلب لإعادة تعيين كلمة مرور لوحة التحكم في موقعك (${siteName}).\n\nرابط إعادة التعيين (صالح لمدة ساعة، ويُستخدم مرة واحدة):\n${link}\n\nأو أدخل الكود التالي في صفحة استرجاع كلمة المرور:\n${code}\n\nإذا لم تطلب إعادة التعيين، تجاهل هذه الرسالة.`;
+  const html = `<p>أهلاً،</p><p>وصلنا طلب لإعادة تعيين كلمة مرور لوحة التحكم في موقعك (${esc(siteName)}).</p><p><a href="${esc(link)}">اضغط هنا لإعادة تعيين كلمة المرور</a> (الرابط صالح لمدة ساعة، ويُستخدم مرة واحدة).</p><p>أو أدخل الكود التالي في صفحة استرجاع كلمة المرور:</p><p style="font-size:28px;letter-spacing:6px"><b>${code}</b></p><p>إذا لم تطلب إعادة التعيين، تجاهل هذه الرسالة.</p>`;
+  try {
+    await getMailer().sendMail({ from: SMTP.from, to: ownerEmail, subject, text, html });
+  } catch (e) {
+    // Never reveal the failure to the requester (it would leak that the
+    // username exists); the failure is in the server log for the owner.
+    try { db.prepare('DELETE FROM password_resets WHERE token_hash=?').run(sha256hex(token)); } catch {}
+    console.error('forgot-password email failed:', e && e.message ? String(e.message).slice(0, 200) : 'unknown');
+    return res.json({ ok: true });
+  }
+  res.json({ ok: true });
+});
+app.get('/api/auth/reset/verify', (req, res) => {
+  const token = String(req.query.token || '');
+  if (!token) return res.status(400).json({ error: 'invalid_or_expired' });
+  const row = db.prepare('SELECT * FROM password_resets WHERE token_hash=?').get(sha256hex(token));
+  if (!row || row.used || row.expires_at < Date.now()) return res.status(400).json({ error: 'invalid_or_expired' });
+  res.json({ ok: true });
+});
+app.post('/api/auth/reset/code', (req, res) => {
+  const { username, code } = req.body || {};
+  if (!username || !code) return res.status(400).json({ error: 'invalid_or_expired' });
+  const row = db.prepare('SELECT * FROM password_resets WHERE username=? AND used=0 ORDER BY created_at DESC LIMIT 1').get(String(username));
+  if (!row || row.expires_at < Date.now()) return res.status(400).json({ error: 'invalid_or_expired' });
+  const ok = crypto.timingSafeEqual(Buffer.from(sha256hex(String(code))), Buffer.from(row.code_hash));
+  if (!ok) return res.status(400).json({ error: 'invalid_or_expired' });
+  res.json({ ok: true });
+});
+app.post('/api/auth/reset', (req, res) => {
+  const { token, username, code, newPassword } = req.body || {};
+  if (!newPassword || String(newPassword).length < 8) return res.status(400).json({ error: 'new_password_min_8' });
+  let row = null;
+  if (token) {
+    row = db.prepare('SELECT * FROM password_resets WHERE token_hash=?').get(sha256hex(String(token)));
+  } else if (username && code) {
+    row = db.prepare('SELECT * FROM password_resets WHERE username=? AND used=0 ORDER BY created_at DESC LIMIT 1').get(String(username));
+    if (row) {
+      const ok = crypto.timingSafeEqual(Buffer.from(sha256hex(String(code))), Buffer.from(row.code_hash));
+      if (!ok) row = null;
+    }
+  }
+  if (!row || row.used || row.expires_at < Date.now()) return res.status(400).json({ error: 'invalid_or_expired' });
+  const salt = crypto.randomBytes(16).toString('hex');
+  db.prepare('UPDATE admin_auth SET password_hash=?, salt=?, failed_count=0, locked_until=0 WHERE id=1')
+    .run(hashPassword(String(newPassword), salt), salt);
+  db.prepare('UPDATE password_resets SET used=1 WHERE id=?').run(row.id);
+  db.prepare('DELETE FROM admin_sessions').run();
   res.json({ ok: true });
 });
 

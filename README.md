@@ -72,6 +72,30 @@ That creates the only admin account. You can change the username and password
 later from the dashboard (Settings). If the setup form does not appear, an
 admin already exists — use the login form instead.
 
+## Forgot password (reset via email)
+
+The login page has a "نسيت كلمة المرور؟" (Forgot password?) link. The admin
+requests a reset, and the site emails **both** a reset link and a 6-digit code
+to the owner email set in the dashboard settings. Either the link or the code
+opens the set-new-password form. Tokens and codes are stored only as SHA-256
+hashes, expire after 1 hour, and are single-use. Reset requests are rate-limited
+(5 per hour per IP + username) and the response never reveals whether a
+username exists.
+
+It needs the site owner's own SMTP account — copy `.env.example` to `.env`:
+
+| Variable | Meaning |
+|----------|---------|
+| `SMTP_HOST` | SMTP server (e.g. `smtp.gmail.com`) |
+| `SMTP_PORT` | `587` (STARTTLS) or `465` (implicit TLS) |
+| `SMTP_USER` | SMTP username (e.g. your Gmail address) |
+| `SMTP_PASS` | SMTP password — for Gmail, a 16-character **App Password** (Google Account → Security → 2-Step Verification → App passwords) |
+| `SMTP_FROM` | Sender address shown on the email (defaults to `SMTP_USER`) |
+| `SMTP_SECURE` | `true` only for port 465; leave empty for 587 |
+
+If SMTP is not configured, the forgot-password page says so instead of
+pretending to send anything.
+
 ## Configuration
 
 Copy `.env.example` to `.env` to override defaults. Every variable is optional.
