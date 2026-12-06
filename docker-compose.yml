@@ -1,0 +1,14 @@
+services:
+  website:
+    build: .
+    container_name: personal-website
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - PORT=3000
+    volumes:
+      - website-data:/app/data
+
+volumes:
+  website-data:

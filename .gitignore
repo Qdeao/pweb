@@ -1,0 +1,16 @@
+# Runtime data: the SQLite database and the audio cache live here.
+# Never commit your database — it holds your content, settings and password hash.
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Dependencies
+node_modules/
+
+# Local secrets
+.env
+
+# OS / editor files
+.DS_Store
+Thumbs.db

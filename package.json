@@ -1,0 +1,1 @@
+{"dependencies":{"express":"^4.21.2"},"description":"Personal website with Arabic admin dashboard — Node.js + Express + SQLite","engines":{"node":">=22.5"},"main":"server.js","name":"personal-website","scripts":{"start":"node server.js"},"version":"1.0.0"}
