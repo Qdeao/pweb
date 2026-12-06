@@ -124,4 +124,6 @@ Database migrations are additive — old databases keep working after an update.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+Free for personal, non-commercial use by individuals, with attribution to Mahmoud Rady as the owner and author. Commercial use requires his prior written permission — see [LICENSE](LICENSE).
+
+الاستخدام الشخصي غير التجاري مجاني للأفراد مع ذكر اسم محمود راضي كمالك ومؤلف البرنامج، والاستخدام التجاري يحتاج إذنه الكتابي.
