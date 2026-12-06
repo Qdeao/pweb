@@ -423,7 +423,7 @@ const ADMIN_MENU = [
   { section: 'المحتوى', items: [['pages', 'الصفحات'], ['blocks', 'البلوكات'], ['blog', 'المقالات']] },
   { section: 'المظهر', items: [['appearance', 'الثيمات'], ['header', 'الهيدر'], ['footer', 'الفوتر']] },
   { section: 'التواصل', items: [['messages', 'الرسائل']] },
-  { section: 'الإعدادات', items: [['settings', 'إعدادات الموقع'], ['security', 'الأمان']] },
+  { section: 'الإعدادات', items: [['settings', 'إعدادات الموقع'], ['smtp', 'إعدادات البريد'], ['security', 'الأمان']] },
 ];
 let navAuthed = null; // null = unknown, true/false = known
 function navLoginHtml() {
@@ -686,6 +686,11 @@ function renderTab() {
     el.innerHTML = `<h2>الرسائل (${ADMIN.submissions.filter((s2) => !s2.is_read).length} غير مقروءة)</h2>
       ${ADMIN.submissions.map((m) => `<div class="card"><b>${esc(m.name)}</b> — ${esc(m.email)} <span class="muted">${esc(m.created_at)}</span><p>${esc(m.message)}</p>
       ${!m.is_read ? `<button class="small" onclick="markRead(${m.id})">تعليم كمقروءة</button> ` : ''}<button class="small ghost" onclick="delMsg(${m.id})">حذف</button></div>`).join('') || '<p class="muted">لا توجد رسائل.</p>'}`;
+  } else if (adminTab === 'smtp') {
+    el.innerHTML = `<h2>إعدادات البريد</h2>
+      <p class="muted">من هنا تضبط إرسال الإيميلات (مثل رسائل استرجاع كلمة المرور) من غير أي متغيرات بيئة — اختار مزود البريد، وحط بيانات حسابك، وجرّب قبل ما تحفظ.</p>
+      <div id="smtp-box"><p class="muted">جارٍ تحميل إعدادات البريد…</p></div>`;
+    loadSmtpWizard();
   } else if (adminTab === 'security') {
     el.innerHTML = `<h2>الأمان</h2><p class="muted">بعد 5 محاولات دخول خاطئة يُقفل الدخول 15 دقيقة. الجلسة تنتهي بعد 7 أيام.</p>
       <form onsubmit="changeCreds(event)"><label>كلمة المرور الحالية</label><input name="currentPassword" type="password" required>
@@ -1044,6 +1049,119 @@ function inlineEdit(id, field, el) {
   input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') commit(true); else if (ev.key === 'Escape') commit(false); ev.stopPropagation(); });
   input.addEventListener('blur', () => commit(true));
 }
+
+// ---------- SMTP setup wizard (dashboard) ----------
+const SMTP_PRESETS_UI = {
+  gmail: { host: 'smtp.gmail.com', port: 587, secure: false },
+  outlook: { host: 'smtp.office365.com', port: 587, secure: false },
+  yahoo: { host: 'smtp.mail.yahoo.com', port: 587, secure: false },
+  custom: { host: '', port: 587, secure: false },
+};
+async function loadSmtpWizard() {
+  const box = $('#smtp-box'); if (!box) return;
+  let st;
+  try { st = await api('/api/admin/smtp'); } catch { box.innerHTML = '<p>تعذر تحميل إعدادات البريد — جرّب تاني.</p>'; return; }
+  window._smtpEnvLocked = st.source === 'env';
+  const envNote = st.source === 'env' ? `<div class="card"><h3>تنبيه: إعدادات متغيرات البيئة مفعّلة</h3><p>السيرفر مضبوط عليه إعدادات SMTP من متغيرات البيئة (SMTP_HOST...) وهي اللي شغالة دلوقتي وبتتغلب على أي إعدادات تحفظها هنا. عشان تستخدم إعدادات اللوحة، امسح متغيرات البيئة الأول وأعد تشغيل السيرفر.</p></div>` : '';
+  const status = st.configured
+    ? `<p><b>البريد مضبوط وشغال</b> — المصدر: ${st.source === 'env' ? 'متغيرات البيئة' : 'إعدادات اللوحة'} (${esc(st.host)}:${st.port} — ${esc(st.user)})</p>`
+    : `<p><b>البريد غير مضبوط بعد</b> — إيميلات استرجاع كلمة المرور مش هتتبعت لحد ما تضبط الإعدادات تحت وتجربها.</p>`;
+  const last = st.last_test ? `<p class="muted">آخر اختبار: ${new Date(st.last_test.at).toLocaleString('ar-EG')} — ${st.last_test.ok ? 'نجح' : 'فشل (' + esc(st.last_test.error || '') + ')'}</p>` : '';
+  const ro = st.source === 'env' ? 'disabled' : '';
+  box.innerHTML = `${envNote}
+    <div class="card"><h3>الحالة</h3>${status}${last}
+    <p class="muted">إيميلات الاسترجاع بتتبعت على بريد مالك الموقع المضبوط في إعدادات الموقع: <b>${esc(ADMIN.settings.email || '— غير مضبوط —')}</b>${ADMIN.settings.email ? '' : ' — اضبطه من تبويب «إعدادات الموقع» الأول.'}</p></div>
+    <form onsubmit="return saveSmtp(event)"><div class="card"><h3>بيانات حساب البريد</h3>
+      <label>مزود البريد</label><select id="smtp-provider" onchange="smtpApplyPreset()" ${ro}>
+        <option value="gmail" ${st.provider === 'gmail' ? 'selected' : ''}>Gmail</option>
+        <option value="outlook" ${st.provider === 'outlook' ? 'selected' : ''}>Outlook / Office 365</option>
+        <option value="yahoo" ${st.provider === 'yahoo' ? 'selected' : ''}>Yahoo</option>
+        <option value="custom" ${st.provider === 'custom' ? 'selected' : ''}>مخصص (Custom)</option>
+      </select>
+      <label>خادم SMTP</label><input id="smtp-host" value="${esc(st.host)}" placeholder="smtp.gmail.com" ${ro}>
+      <div class="num-row"><div class="num-field"><label>المنفذ (Port)</label><input id="smtp-port" type="number" min="1" max="65535" value="${st.port}" ${ro}></div>
+      <div class="num-field"><label>نوع الاتصال</label><select id="smtp-secure" ${ro}><option value="starttls" ${!st.secure ? 'selected' : ''}>STARTTLS (المنفذ 587)</option><option value="ssl" ${st.secure ? 'selected' : ''}>SSL/TLS (المنفذ 465)</option></select></div></div>
+      <label>اسم المستخدم (إيميلك عادةً)</label><input id="smtp-user" value="${esc(st.user)}" placeholder="you@gmail.com" ${ro}>
+      <label>كلمة السر ${st.password_set ? '(محفوظة — اتركها فاضية عشان تفضل زي ما هي)' : ''}</label><input id="smtp-pass" type="password" placeholder="${st.password_set ? '••••••••••••••••' : 'كلمة سر التطبيق (16 حرف)'}" autocomplete="new-password" ${ro}>
+      <label>عنوان المُرسل (From — اختياري، افتراضياً نفس اسم المستخدم)</label><input id="smtp-from" value="${esc(st.from)}" placeholder="you@gmail.com" ${ro}>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button type="submit" ${ro}>حفظ إعدادات البريد</button><button type="button" class="ghost" onclick="testSmtp()">إرسال إيميل تجريبي</button>${st.configured && st.source === 'dashboard' ? '<button type="button" class="ghost" onclick="clearSmtp()">مسح الإعدادات المحفوظة</button>' : ''}</div>
+      <p id="smtp-msg"></p></div></form>
+    <div class="card" id="smtp-gmail-help" style="${st.provider === 'gmail' ? '' : 'display:none'}"><h3>إزاي تجيب كلمة سر تطبيق Gmail؟</h3>
+      <p>كلمة سر Gmail العادية <b>مش هتشتغل</b> — لازم كلمة سر تطبيق (App Password):</p>
+      <ol><li>افتح <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a> (لازم تكون مسجل دخول بحساب Gmail بتاعك).</li>
+      <li>لو طلب منك، فعّل <b>التحقق بخطوتين (2-Step Verification)</b> الأول من صفحة الأمان.</li>
+      <li>اختار التطبيق «Mail» والجهاز «Other» واكتب اسم (مثلاً: موقعي)، واضغط إنشاء.</li>
+      <li>هيطلع لك كود من <b>16 حرف</b> — انسخه والصقه في خانة «كلمة السر» فوق (من غير مسافات).</li></ol>
+      <p class="muted">نفس الفكرة لـ Outlook وYahoo: كلمة سر التطبيق بتتعمل من إعدادات الأمان في حسابك، مش كلمة السر العادية.</p></div>`;
+  smtpApplyPreset(true);
+}
+function smtpApplyPreset(keep) {
+  const p = $('#smtp-provider'); if (!p) return;
+  const help = $('#smtp-gmail-help');
+  if (help) help.style.display = p.value === 'gmail' ? '' : 'none';
+  if (window._smtpEnvLocked) return;
+  const pr = SMTP_PRESETS_UI[p.value] || SMTP_PRESETS_UI.custom;
+  const host = $('#smtp-host'), port = $('#smtp-port'), sec = $('#smtp-secure');
+  if (p.value === 'custom') { if (host) host.disabled = false; if (port) port.disabled = false; if (sec) sec.disabled = false; return; }
+  if (!keep) { if (host) host.value = pr.host; if (port) port.value = pr.port; if (sec) sec.value = pr.secure ? 'ssl' : 'starttls'; }
+  if (host) host.disabled = true; if (port) port.disabled = true; if (sec) sec.disabled = true;
+}
+async function saveSmtp(e) {
+  e.preventDefault();
+  const msg = $('#smtp-msg'); if (msg) msg.textContent = 'جارٍ الحفظ…';
+  const body = {
+    provider: $('#smtp-provider').value,
+    host: $('#smtp-host').value.trim(),
+    port: parseInt($('#smtp-port').value, 10) || 587,
+    secure: $('#smtp-secure').value === 'ssl',
+    user: $('#smtp-user').value.trim(),
+    pass: $('#smtp-pass').value,
+    from: $('#smtp-from').value.trim(),
+  };
+  try {
+    const d = await api('/api/admin/smtp', { method: 'POST', body: JSON.stringify(body) });
+    await loadSmtpWizard();
+    const m2 = $('#smtp-msg');
+    if (m2) m2.textContent = d.source === 'env' ? 'تم الحفظ — بس خد بالك: متغيرات البيئة مفعّلة وبتتغلب على الإعدادات دي.' : 'تم حفظ إعدادات البريد — جرّب إرسال إيميل تجريبي للتأكد.';
+  } catch (err) {
+    if (msg) msg.textContent = err.message === 'smtp_fields_required' ? 'كمّل كل الحقول المطلوبة (الخادم واسم المستخدم وكلمة السر).' : err.message === 'invalid_from' ? 'عنوان المُرسل مش إيميل صحيح.' : 'تعذر الحفظ: ' + err.message;
+  }
+  return false;
+}
+async function testSmtp() {
+  const msg = $('#smtp-msg'); if (msg) msg.textContent = 'جارٍ إرسال الإيميل التجريبي…';
+  const body = {
+    provider: $('#smtp-provider').value,
+    host: $('#smtp-host').value.trim(),
+    port: parseInt($('#smtp-port').value, 10) || 587,
+    secure: $('#smtp-secure').value === 'ssl',
+    user: $('#smtp-user').value.trim(),
+    pass: $('#smtp-pass').value,
+    from: $('#smtp-from').value.trim(),
+  };
+  try {
+    const d = await api('/api/auth/smtp-test', { method: 'POST', body: JSON.stringify(body) });
+    await loadSmtpWizard();
+    const m2 = $('#smtp-msg');
+    if (m2) m2.textContent = 'وصل الإيميل التجريبي إلى ' + d.to + ' — إعدادات البريد شغالة.';
+  } catch (err) {
+    const m = err.message || '';
+    if (msg) msg.textContent = m === 'too_many_requests' ? 'محاولات كتيرة — جرّب بعد ساعة.'
+      : m === 'no_owner_email' ? 'اضبط بريد مالك الموقع الأول من تبويب «إعدادات الموقع».'
+      : m === 'smtp_not_configured' ? 'البريد غير مضبوط بعد.'
+      : m === 'smtp_fields_required' ? 'كمّل كل الحقول المطلوبة الأول.'
+      : m === 'auth_failed' ? 'تعذر تسجيل الدخول لخادم البريد — تحقق من اسم المستخدم وكلمة سر التطبيق. كلمة سر Gmail العادية لا تعمل؛ لازم App Password من 16 حرف.'
+      : m === 'connection_failed' ? 'تعذر الاتصال بخادم البريد — تحقق من اسم المضيف والمنفذ.'
+      : m === 'timeout' ? 'انتهت المهلة أثناء الاتصال بخادم البريد — تحقق من اسم المضيف والمنفذ والاتصال بالإنترنت.'
+      : 'تعذر إرسال الإيميل التجريبي: ' + m;
+  }
+}
+async function clearSmtp() {
+  if (!confirm('هتمسح إعدادات البريد المحفوظة في اللوحة؟')) return;
+  try { await api('/api/admin/smtp', { method: 'POST', body: JSON.stringify({ clear: true }) }); await loadSmtpWizard(); }
+  catch (err) { const m = $('#smtp-msg'); if (m) m.textContent = 'تعذر المسح: ' + err.message; }
+}
+
 // ---------- inline-editable site settings (dashboard quick settings + settings tab) ----------
 // Same click-to-edit interaction as the pages table: click the value, edit in
 // place, Enter/blur saves that single field, Escape cancels.
@@ -1773,7 +1891,7 @@ async function renderForgot() {
   let st = { smtp_configured: false, email_configured: false };
   try { st = await api('/api/auth/forgot-status'); } catch {}
   if (!st.smtp_configured) {
-    app.innerHTML = `<h1>نسيت كلمة المرور؟</h1><p>إرسال البريد غير مضبوط على هذا الموقع بعد — لازم مالك الموقع يضبط إعدادات SMTP أولاً (راجع ملف README قسم إعداد البريد، أو <code>.env.example</code>).</p><p><a href="/admin">رجوع لتسجيل الدخول ←</a></p>`;
+    app.innerHTML = `<h1>نسيت كلمة المرور؟</h1><p>إرسال البريد غير مضبوط على هذا الموقع بعد — لازم مالك الموقع يضبطه أولاً من لوحة التحكم ← إعدادات البريد (أو من متغيرات البيئة، راجع README قسم إعداد البريد).</p><p><a href="/admin">رجوع لتسجيل الدخول ←</a></p>`;
     return;
   }
   if (!st.email_configured) {

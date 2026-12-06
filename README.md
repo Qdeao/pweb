@@ -82,7 +82,10 @@ hashes, expire after 1 hour, and are single-use. Reset requests are rate-limited
 (5 per hour per IP + username) and the response never reveals whether a
 username exists.
 
-It needs the site owner's own SMTP account — copy `.env.example` to `.env`:
+It needs the site owner's own SMTP account. Easiest way: open the dashboard →
+"إعدادات البريد" (SMTP setup wizard), pick your provider, paste your App
+Password, and send a test email — no env vars needed. Or copy `.env.example`
+to `.env` (env vars override the dashboard settings when set):
 
 | Variable | Meaning |
 |----------|---------|

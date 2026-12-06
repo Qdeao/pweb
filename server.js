@@ -8,10 +8,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 
-// Email sending for "forgot password", configured by the site owner via env vars
-// (SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM). Nothing is tied
-// to the developer's email — every site uses its own SMTP account.
-const SMTP = {
+// Email sending for "forgot password". The site owner configures it in the
+// dashboard wizard (إعدادات البريد) — no env vars needed — or via env vars
+// (SMTP_HOST / SMTP_PORT / SMTP_USER / SMTP_PASS / SMTP_FROM / SMTP_SECURE).
+// Env vars always OVERRIDE the dashboard settings when they are set.
+// Nothing is tied to the developer's email — every site uses its own SMTP.
+// The SMTP password is stored in the local database as-is (it must be usable
+// to log in to the SMTP server), same trust level as the server itself —
+// exactly how WordPress SMTP plugins store it. It is never returned by any
+// API endpoint (see stripSmtpSettings / the smtp endpoints below).
+const ENV_SMTP = {
   host: process.env.SMTP_HOST || '',
   port: parseInt(process.env.SMTP_PORT || '587', 10),
   secure: process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : parseInt(process.env.SMTP_PORT || '587', 10) === 465,
@@ -19,16 +25,32 @@ const SMTP = {
   pass: process.env.SMTP_PASS || '',
   from: process.env.SMTP_FROM || process.env.SMTP_USER || '',
 };
-const smtpConfigured = () => !!(SMTP.host && SMTP.user && SMTP.pass);
-let mailer = null;
-function getMailer() {
-  if (!smtpConfigured()) return null;
-  if (!mailer) {
-    let nm;
-    try { nm = require('nodemailer'); } catch { return null; }
-    mailer = nm.createTransport({ host: SMTP.host, port: SMTP.port, secure: SMTP.secure, auth: { user: SMTP.user, pass: SMTP.pass } });
+const envSmtpConfigured = () => !!(ENV_SMTP.host && ENV_SMTP.user && ENV_SMTP.pass);
+// Provider presets for the dashboard wizard (also used server-side to validate).
+const SMTP_PRESETS = {
+  gmail: { host: 'smtp.gmail.com', port: 587, secure: false },
+  outlook: { host: 'smtp.office365.com', port: 587, secure: false },
+  yahoo: { host: 'smtp.mail.yahoo.com', port: 587, secure: false },
+  custom: { host: '', port: 587, secure: false },
+};
+// Resolve the effective SMTP config: env vars first, then dashboard settings.
+function resolveSmtp() {
+  if (envSmtpConfigured()) return { ...ENV_SMTP, source: 'env' };
+  const s = getSettings();
+  if (s.smtp_host && s.smtp_user && s.smtp_pass) {
+    return {
+      host: String(s.smtp_host), port: parseInt(s.smtp_port || '587', 10) || 587,
+      secure: !!s.smtp_secure, user: String(s.smtp_user), pass: String(s.smtp_pass),
+      from: String(s.smtp_from || s.smtp_user || ''), source: 'dashboard',
+    };
   }
-  return mailer;
+  return null;
+}
+const smtpConfigured = () => !!resolveSmtp();
+function makeMailer(cfg) {
+  let nm;
+  try { nm = require('nodemailer'); } catch { return null; }
+  return nm.createTransport({ host: cfg.host, port: cfg.port, secure: cfg.secure, auth: { user: cfg.user, pass: cfg.pass } });
 }
 function sha256hex(s) { return crypto.createHash('sha256').update(String(s)).digest('hex'); }
 
@@ -174,6 +196,17 @@ ensureColumn('scholarships', 'cost_egp', 'INTEGER DEFAULT 0'); // estimated tota
 ensureColumn('scholarships', 'blocked_reason', "TEXT DEFAULT ''"); // hard block, shown as the reason
 ensureColumn('scholarships', 'test_req', "TEXT DEFAULT ''"); // non-English test required (e.g. SAT/SCIO)
 ensureColumn('settings', 'student_profile_json', "TEXT DEFAULT '{}'");
+// SMTP wizard settings (dashboard) — see resolveSmtp(); env vars override these.
+ensureColumn('settings', 'smtp_provider', "TEXT DEFAULT 'gmail'");
+ensureColumn('settings', 'smtp_host', "TEXT DEFAULT ''");
+ensureColumn('settings', 'smtp_port', 'INTEGER DEFAULT 587');
+ensureColumn('settings', 'smtp_secure', 'INTEGER DEFAULT 0');
+ensureColumn('settings', 'smtp_user', "TEXT DEFAULT ''");
+ensureColumn('settings', 'smtp_pass', "TEXT DEFAULT ''");
+ensureColumn('settings', 'smtp_from', "TEXT DEFAULT ''");
+ensureColumn('settings', 'smtp_last_test_at', 'INTEGER DEFAULT 0');
+ensureColumn('settings', 'smtp_last_test_ok', 'INTEGER DEFAULT 0');
+ensureColumn('settings', 'smtp_last_test_error', "TEXT DEFAULT ''");
 ensureColumn('audio_episodes', 'transcript', 'TEXT');
 
 // ---------- fixed lists (validated server-side) ----------
@@ -315,8 +348,13 @@ function getSettings() {
   }
   return row;
 }
+const SMTP_SETTING_KEYS = ['smtp_provider', 'smtp_host', 'smtp_port', 'smtp_secure', 'smtp_user', 'smtp_pass', 'smtp_from', 'smtp_last_test_at', 'smtp_last_test_ok', 'smtp_last_test_error'];
+// SMTP settings must never leak into the public site data (or any API
+// response): the password especially, but also host/user. The wizard reads
+// them from its own admin-only endpoint instead.
+function stripSmtpSettings(s) { const o = { ...s }; for (const k of SMTP_SETTING_KEYS) delete o[k]; return o; }
 function publicSite() {
-  const settings = getSettings();
+  const settings = stripSmtpSettings(getSettings());
   const pages = db.prepare("SELECT * FROM pages WHERE visible=1 ORDER BY sort_order, id").all();
   const blocks = db.prepare("SELECT * FROM blocks WHERE visible=1 ORDER BY page_slug, sort_order, id").all()
     .map((b) => ({ ...b, content: safeJson(b.content_json) }));
@@ -608,8 +646,10 @@ app.post('/api/auth/forgot', async (req, res) => {
   const subject = `إعادة تعيين كلمة مرور لوحة التحكم — ${siteName}`;
   const text = `أهلاً،\n\nوصلنا طلب لإعادة تعيين كلمة مرور لوحة التحكم في موقعك (${siteName}).\n\nرابط إعادة التعيين (صالح لمدة ساعة، ويُستخدم مرة واحدة):\n${link}\n\nأو أدخل الكود التالي في صفحة استرجاع كلمة المرور:\n${code}\n\nإذا لم تطلب إعادة التعيين، تجاهل هذه الرسالة.`;
   const html = `<p>أهلاً،</p><p>وصلنا طلب لإعادة تعيين كلمة مرور لوحة التحكم في موقعك (${esc(siteName)}).</p><p><a href="${esc(link)}">اضغط هنا لإعادة تعيين كلمة المرور</a> (الرابط صالح لمدة ساعة، ويُستخدم مرة واحدة).</p><p>أو أدخل الكود التالي في صفحة استرجاع كلمة المرور:</p><p style="font-size:28px;letter-spacing:6px"><b>${code}</b></p><p>إذا لم تطلب إعادة التعيين، تجاهل هذه الرسالة.</p>`;
+  const cfg = resolveSmtp();
+  if (!cfg) return res.json({ ok: true });
   try {
-    await getMailer().sendMail({ from: SMTP.from, to: ownerEmail, subject, text, html });
+    await makeMailer(cfg).sendMail({ from: cfg.from, to: ownerEmail, subject, text, html });
   } catch (e) {
     // Never reveal the failure to the requester (it would leak that the
     // username exists); the failure is in the server log for the owner.
@@ -657,9 +697,118 @@ app.post('/api/auth/reset', (req, res) => {
   res.json({ ok: true });
 });
 
+
+// ---------- SMTP setup wizard (dashboard) ----------
+// Lets a non-technical owner configure email sending from the dashboard
+// instead of env vars. Env vars (SMTP_*) still work and override the
+// dashboard settings when present. The stored password is never returned.
+app.get('/api/admin/smtp', requireAuth, (req, res) => {
+  const s = getSettings();
+  const cfg = resolveSmtp();
+  res.json({
+    provider: s.smtp_provider || 'gmail',
+    host: cfg ? cfg.host : String(s.smtp_host || ''),
+    port: cfg ? cfg.port : (parseInt(s.smtp_port || '587', 10) || 587),
+    secure: cfg ? !!cfg.secure : !!s.smtp_secure,
+    user: cfg ? cfg.user : String(s.smtp_user || ''),
+    from: cfg ? cfg.from : String(s.smtp_from || ''),
+    password_set: !!(cfg ? cfg.pass : s.smtp_pass),
+    source: cfg ? cfg.source : null, // 'env' | 'dashboard' | null
+    configured: !!cfg,
+    last_test: s.smtp_last_test_at ? { at: s.smtp_last_test_at, ok: !!s.smtp_last_test_ok, error: s.smtp_last_test_error || '' } : null,
+  });
+});
+function normalizeSmtpForm(b, storedPass) {
+  const provider = ['gmail', 'outlook', 'yahoo', 'custom'].includes(b.provider) ? b.provider : 'custom';
+  const preset = SMTP_PRESETS[provider];
+  let host = String(b.host || '').trim().slice(0, 200);
+  let port = parseInt(b.port, 10);
+  let secure = b.secure === true || b.secure === 1 || b.secure === '1' || b.secure === 'true';
+  if (provider !== 'custom') { host = preset.host; port = preset.port; secure = preset.secure; }
+  if (!port || port < 1 || port > 65535) port = preset.port;
+  const user = String(b.user || '').trim().slice(0, 200);
+  const from = String(b.from || '').trim().slice(0, 200);
+  // Empty password = keep the stored one (if any); a new value replaces it.
+  const pass = (b.pass === undefined || String(b.pass) === '') ? (storedPass || '') : String(b.pass).slice(0, 500);
+  return { provider, host, port, secure, user, pass, from };
+}
+app.post('/api/admin/smtp', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const s = getSettings();
+  if (b.clear === true) {
+    db.prepare('UPDATE settings SET smtp_provider=?, smtp_host=?, smtp_port=?, smtp_secure=?, smtp_user=?, smtp_pass=?, smtp_from=?, smtp_last_test_at=?, smtp_last_test_ok=?, smtp_last_test_error=? WHERE id=1')
+      .run('gmail', '', 587, 0, '', '', '', 0, 0, '');
+    return res.json({ ok: true, configured: envSmtpConfigured(), source: envSmtpConfigured() ? 'env' : null });
+  }
+  const f = normalizeSmtpForm(b, s.smtp_pass);
+  if (!f.host || !f.user || !f.pass) return res.status(400).json({ error: 'smtp_fields_required' });
+  if (f.from && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.from)) return res.status(400).json({ error: 'invalid_from' });
+  db.prepare('UPDATE settings SET smtp_provider=?, smtp_host=?, smtp_port=?, smtp_secure=?, smtp_user=?, smtp_pass=?, smtp_from=? WHERE id=1')
+    .run(f.provider, f.host, f.port, f.secure ? 1 : 0, f.user, f.pass, f.from);
+  const cfg = resolveSmtp();
+  res.json({ ok: true, configured: !!cfg, source: cfg ? cfg.source : null });
+});
+// Test email: max 5 per hour per admin. Tests the form values when given
+// (without saving them), otherwise the effective (saved/env) config.
+const smtpTestHits = new Map();
+function smtpTestAllowed(req) {
+  const now = Date.now();
+  const key = req.ip + ':' + (req.admin || '');
+  const list = (smtpTestHits.get(key) || []).filter((t) => now - t < 60 * 60 * 1000);
+  if (list.length >= 5) return false;
+  list.push(now); smtpTestHits.set(key, list); return true;
+}
+function translateSmtpError(e) {
+  const msg = String((e && e.message) || '');
+  const code = String((e && e.code) || '');
+  const hay = code + ' ' + msg;
+  if (code === 'EAUTH' || /Invalid login|authentication failed|535/i.test(msg)) return { code: 'auth_failed', message: 'تعذر تسجيل الدخول لخادم البريد — تحقق من اسم المستخدم وكلمة سر التطبيق. كلمة سر Gmail العادية لا تعمل؛ لازم كلمة سر تطبيق (App Password) من 16 حرف.' };
+  if (/ETIMEDOUT|ESOCKETTIMEDOUT|timed out/i.test(hay)) return { code: 'timeout', message: 'انتهت المهلة أثناء الاتصال بخادم البريد — تحقق من اسم المضيف والمنفذ والاتصال بالإنترنت.' };
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNECTION|EHOSTUNREACH|ENETUNREACH/i.test(hay)) return { code: 'connection_failed', message: 'تعذر الاتصال بخادم البريد — تحقق من اسم المضيف والمنفذ.' };
+  return { code: 'send_failed', message: 'تعذر إرسال الإيميل — ' + msg.slice(0, 160) };
+}
+app.post('/api/auth/smtp-test', requireAuth, async (req, res) => {
+  const b = req.body || {};
+  if (!smtpTestAllowed(req)) return res.status(429).json({ error: 'too_many_requests' });
+  const settings = getSettings();
+  const ownerEmail = String(settings.email || '');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) return res.status(400).json({ error: 'no_owner_email' });
+  let cfg = null; let testingForm = false;
+  if (b.host !== undefined || b.user !== undefined || b.pass !== undefined) {
+    testingForm = true;
+    const f = normalizeSmtpForm(b, settings.smtp_pass);
+    if (!f.host || !f.user || !f.pass) return res.status(400).json({ error: 'smtp_fields_required' });
+    cfg = { ...f, source: 'form' };
+  } else {
+    cfg = resolveSmtp();
+    if (!cfg) return res.status(503).json({ error: 'smtp_not_configured' });
+  }
+  const mailer = makeMailer(cfg);
+  if (!mailer) return res.status(503).json({ error: 'smtp_not_configured' });
+  const started = Date.now();
+  try {
+    await mailer.sendMail({
+      from: cfg.from, to: ownerEmail,
+      subject: 'رسالة اختبار — إعدادات البريد',
+      text: 'دي رسالة اختبار من موقعك — إعدادات البريد شغالة، وإيميلات استرجاع كلمة المرور هتوصل على العنوان ده.',
+      html: '<p>دي رسالة اختبار من موقعك — إعدادات البريد شغالة، وإيميلات استرجاع كلمة المرور هتوصل على العنوان ده.</p>',
+    });
+  } catch (e) {
+    const err = translateSmtpError(e);
+    if (!testingForm) {
+      try { db.prepare('UPDATE settings SET smtp_last_test_at=?, smtp_last_test_ok=?, smtp_last_test_error=? WHERE id=1').run(Date.now(), 0, err.code); } catch {}
+    }
+    return res.status(400).json({ error: err.code, message: err.message });
+  }
+  if (!testingForm) {
+    try { db.prepare('UPDATE settings SET smtp_last_test_at=?, smtp_last_test_ok=?, smtp_last_test_error=? WHERE id=1').run(Date.now(), 1, ''); } catch {}
+  }
+  res.json({ ok: true, to: ownerEmail, ms: Date.now() - started });
+});
+
 // ---------- admin API (all require auth) ----------
 app.get('/api/admin', requireAuth, (req, res) => {
-  const settings = getSettings();
+  const settings = stripSmtpSettings(getSettings());
   res.json({
     settings: { ...settings, theme_custom: safeJson(settings.theme_custom_json), languages: safeJson(settings.languages_json) },
     pages: db.prepare('SELECT * FROM pages ORDER BY sort_order, id').all(),
