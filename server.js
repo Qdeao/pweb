@@ -207,6 +207,7 @@ ensureColumn('settings', 'smtp_from', "TEXT DEFAULT ''");
 ensureColumn('settings', 'smtp_last_test_at', 'INTEGER DEFAULT 0');
 ensureColumn('settings', 'smtp_last_test_ok', 'INTEGER DEFAULT 0');
 ensureColumn('settings', 'smtp_last_test_error', "TEXT DEFAULT ''");
+ensureColumn('settings', 'lesson_programmes_json', "TEXT DEFAULT ''"); // JSON array of selected lesson programme keys; '' = never set -> all programmes
 ensureColumn('audio_episodes', 'transcript', 'TEXT');
 
 // ---------- fixed lists (validated server-side) ----------
@@ -943,7 +944,8 @@ function parsePodcastXml(xml, prog) {
 }
 async function refreshAudio() {
   const now = Date.now();
-  const results = await Promise.allSettled(Object.entries(AUDIO_PROGRAMMES).map(async ([prog, meta]) => {
+  const selectedAudio = new Set(loadLessonProgrammes());
+  const results = await Promise.allSettled(Object.entries(AUDIO_PROGRAMMES).filter(([prog]) => selectedAudio.has(prog)).map(async ([prog, meta]) => {
     const c = new AbortController(); const t = setTimeout(() => c.abort(), 8000);
     try {
       const r = await fetch(meta.feed, { signal: c.signal, headers: { 'user-agent': 'Mozilla/5.0 (compatible; personal-website-feed/1.0)', accept: 'application/rss+xml, application/xml, text/xml' } });
@@ -988,6 +990,7 @@ app.get('/api/audio/:prog/:file', async (req, res) => {
   const prog = req.params.prog;
   const m = /^([a-z0-9]+)\.mp3$/i.exec(req.params.file || '');
   if (!AUDIO_PROGRAMMES[prog] || !m) return res.status(404).end();
+  if (!loadLessonProgrammes().includes(prog)) return res.status(404).end();
   const vpid = m[1];
   const row = db.prepare('SELECT audio_url FROM audio_episodes WHERE programme=? AND audio_url LIKE ?').get(prog, '%/vpid/' + vpid + '.mp3');
   if (!row) return res.status(404).end();
@@ -1035,13 +1038,14 @@ app.get('/api/audio/:prog/:file', async (req, res) => {
 app.get('/api/admin/audio', requireAuth, async (req, res) => {
   if (!db.prepare('SELECT COUNT(*) c FROM audio_episodes').get().c) await refreshAudio().catch(() => {});
   const episodes = db.prepare('SELECT * FROM audio_episodes ORDER BY programme, date DESC, fetched_at DESC, id DESC').all();
+  const audioProgs = Object.keys(AUDIO_PROGRAMMES).filter((p) => loadLessonProgrammes().includes(p));
   const byProg = {};
-  for (const prog of Object.keys(AUDIO_PROGRAMMES)) byProg[prog] = episodes.filter((e) => e.programme === prog).slice(0, 30).map((e) => ({ ...e, audio_url: audioProxyUrl(e) }));
+  for (const prog of audioProgs) byProg[prog] = episodes.filter((e) => e.programme === prog).slice(0, 30).map((e) => ({ ...e, audio_url: audioProxyUrl(e) }));
   const fetchedAt = db.prepare('SELECT MAX(fetched_at) m FROM audio_episodes').get().m || 0;
   const token = crypto.randomBytes(16).toString('hex');
   db.prepare('INSERT INTO audio_tokens (token, expires_at) VALUES (?,?)').run(token, Date.now() + 60 * 60 * 1000);
   db.prepare('DELETE FROM audio_tokens WHERE expires_at < ?').run(Date.now());
-  res.json({ programmes: AUDIO_PROGRAMMES, episodes: byProg, fetchedAt, audioToken: token });
+  res.json({ programmes: Object.fromEntries(audioProgs.map((p) => [p, AUDIO_PROGRAMMES[p]])), episodes: byProg, fetchedAt, audioToken: token });
 });
 // ---------- episode transcripts: spoken sentences as text under the player ----------
 // BBC Learning English episode pages carry the full transcript in the HTML (after a
@@ -1140,6 +1144,7 @@ app.get('/api/admin/audio-transcript', requireAuth, async (req, res) => {
   const prog = req.query.prog;
   const vpid = String(req.query.vpid || '');
   if (!AUDIO_PROGRAMMES[prog] || !/^[a-z0-9]+$/i.test(vpid)) return res.status(400).json({ error: 'bad_request' });
+  if (!loadLessonProgrammes().includes(prog)) return res.status(400).json({ error: 'bad_request' });
   const ep = db.prepare('SELECT * FROM audio_episodes WHERE programme=? AND audio_url LIKE ?').get(prog, '%/vpid/' + vpid + '.mp3');
   if (!ep) return res.status(404).json({ error: 'not_found' });
   const t = await fetchTranscript(ep);
@@ -1203,9 +1208,36 @@ const LESSON_PROGRAMMES = {
   'english-at-university': 'https://feeds.bbci.co.uk/learningenglish/english/features/english-at-university/rss',
   'learning-english-from-the-news_2026': 'https://feeds.bbci.co.uk/learningenglish/english/features/learning-english-from-the-news_2026/rss',
 };
+// All pickable English-lesson programmes: the 5 lesson RSS feeds above + the 2
+// audio podcast programmes. The dashboard picker stores the selection in
+// settings.lesson_programmes_json; '' (never set) = everything (fresh installs
+// and the current setup). 'general' is a client-side pseudo-programme for
+// lesson links that belong to no feed (courses, skills hub) — the server
+// ignores it when fetching.
+const LESSON_PROGRAMME_META = [
+  { id: '6me', name: '6 Minute English', kind: 'audio' },
+  { id: 'tews', name: 'The English We Speak', kind: 'audio' },
+  { id: 'pronunciation', name: 'Pronunciation Workshop', kind: 'lesson' },
+  { id: 'lingohack', name: 'LingoHack', kind: 'lesson' },
+  { id: 'english-at-work', name: 'English at Work', kind: 'lesson' },
+  { id: 'english-at-university', name: 'English at University', kind: 'lesson' },
+  { id: 'learning-english-from-the-news_2026', name: 'Learning English from the News', kind: 'lesson' },
+];
+const LESSON_PROGRAMME_IDS = LESSON_PROGRAMME_META.map((p) => p.id);
+function loadLessonProgrammes() {
+  const row = getSettings();
+  const raw = String(row.lesson_programmes_json || '').trim();
+  if (!raw) return [...LESSON_PROGRAMME_IDS];
+  try {
+    const arr = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [...LESSON_PROGRAMME_IDS];
+    return arr.filter((x) => LESSON_PROGRAMME_IDS.includes(x) || x === 'general');
+  } catch { return [...LESSON_PROGRAMME_IDS]; }
+}
 async function refreshLessonEpisodes() {
   const now = Date.now();
-  const results = await Promise.allSettled(Object.entries(LESSON_PROGRAMMES).map(async ([prog, url]) => {
+  const selectedLessons = new Set(loadLessonProgrammes());
+  const results = await Promise.allSettled(Object.entries(LESSON_PROGRAMMES).filter(([prog]) => selectedLessons.has(prog)).map(async ([prog, url]) => {
     const c = new AbortController(); const t = setTimeout(() => c.abort(), 8000);
     try {
       const r = await fetch(url, { signal: c.signal, headers: { 'user-agent': 'Mozilla/5.0 (compatible; personal-website-feed/1.0)', accept: 'application/rss+xml, application/xml, text/xml' } });
@@ -1225,9 +1257,27 @@ async function refreshLessonEpisodes() {
 app.get('/api/admin/lesson-episodes', requireAuth, async (req, res) => {
   if (!db.prepare('SELECT COUNT(*) c FROM lesson_episodes').get().c) await refreshLessonEpisodes().catch(() => {});
   const rows = db.prepare('SELECT * FROM lesson_episodes ORDER BY programme, fetched_at DESC, id ASC').all();
+  const selected = loadLessonProgrammes();
   const out = {};
-  for (const prog of Object.keys(LESSON_PROGRAMMES)) out[prog] = rows.filter((r) => r.programme === prog).slice(0, 10);
+  for (const prog of Object.keys(LESSON_PROGRAMMES)) {
+    if (!selected.includes(prog)) continue;
+    out[prog] = rows.filter((r) => r.programme === prog).slice(0, 10);
+  }
   res.json({ programmes: out });
+});
+// Lesson programme picker (dashboard): which BBC programmes show up in
+// "صفحتي" lessons + audio. Stored per install in settings.
+app.get('/api/admin/lesson-programmes', requireAuth, (req, res) => {
+  const row = getSettings();
+  const customized = String(row.lesson_programmes_json || '').trim() !== '';
+  res.json({ programmes: LESSON_PROGRAMME_META, selected: loadLessonProgrammes(), customized });
+});
+app.post('/api/admin/lesson-programmes', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const list = Array.isArray(b.programmes) ? b.programmes : [];
+  const selected = [...new Set(list.map((x) => String(x || '').trim()).filter((x) => LESSON_PROGRAMME_IDS.includes(x) || x === 'general'))];
+  db.prepare('UPDATE settings SET lesson_programmes_json=? WHERE id=1').run(JSON.stringify(selected));
+  res.json({ ok: true, selected });
 });
 
 // ---------- daily jobs: refresh news + check scholarship links ----------
@@ -1282,12 +1332,24 @@ app.get('/api/admin/feed', requireAuth, async (req, res) => {
   const items = cache.items.filter((it) => !prefs.hiddenCategories.includes(it.category));
   res.json({ items, fetchedAt: cache.fetchedAt, errors: cache.errors, sources, hiddenCategories: prefs.hiddenCategories, categories: FEED_CATEGORIES });
 });
-app.post('/api/admin/feed-sources', requireAuth, (req, res) => {
+app.post('/api/admin/feed-sources', requireAuth, async (req, res) => {
   const b = req.body || {};
   const name = String(b.name || '').trim().slice(0, 100);
   const url = String(b.url || '').trim().slice(0, 500);
   const category = FEED_CATEGORIES[b.category] ? b.category : 'tech';
   if (!name || !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'invalid_source' });
+  if (db.prepare('SELECT id FROM feed_sources WHERE url=?').get(url)) return res.status(400).json({ error: 'duplicate_source' });
+  // Validate: the URL must answer with a parseable RSS/Atom feed (at least one item).
+  try {
+    const c = new AbortController(); const t = setTimeout(() => c.abort(), 8000);
+    let text = '';
+    try {
+      const r = await fetch(url, { signal: c.signal, headers: { 'user-agent': 'Mozilla/5.0 (compatible; personal-website-feed/1.0)', accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' } });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      text = await r.text();
+    } finally { clearTimeout(t); }
+    if (!parseFeedXml(text, { name, category }).length) return res.status(400).json({ error: 'feed_no_items' });
+  } catch { return res.status(400).json({ error: 'feed_unreachable' }); }
   const r = db.prepare('INSERT INTO feed_sources (name,url,category,enabled,created_at) VALUES (?,?,?,1,?)').run(name, url, category, Date.now());
   feedCache.at = 0; // force refetch so the new source appears
   res.json({ ok: true, id: r.lastInsertRowid });
@@ -1330,11 +1392,58 @@ function matchScholarship(s, profile) {
   const sf = String(s.fields || '').toLowerCase();
   if (sf && sf !== 'all' && !profile.fields.some((f) => sf.includes(f))) hard.push('المجالات المتاحة لا تشمل تخصصك (ذكاء اصطناعي / علوم حاسب / أتمتة / نظم أعمال)');
   const lr = String(s.lang_req || '').trim();
-  if (lr) soft.push('تحتاج إثبات إنجليزية (' + s.lang_req + ') — لا تملك شهادة حالياً');
+  if (lr) {
+    // The owner's English certificate decides whether the language requirement
+    // is still an open issue (IELTS satisfies it; Duolingo/other may not).
+    const cert = String(profile.cert || (profile.ielts ? 'ielts' : 'none')).toLowerCase();
+    const reqNum = (lr.match(/(\d+(?:\.\d+)?)/) || [])[1];
+    const scoreNum = parseFloat(profile.cert_score);
+    const wants = (w) => lr.toLowerCase().includes(w);
+    if (cert === 'ielts') {
+      if (wants('ielts') && reqNum && Number.isFinite(scoreNum) && scoreNum < parseFloat(reqNum)) soft.push(`تحتاج إثبات إنجليزية (${s.lang_req}) — درجتك الحالية ${profile.cert_score} أقل من المطلوب`);
+    } else if (cert === 'duolingo') {
+      if (wants('duolingo') && reqNum && Number.isFinite(scoreNum) && scoreNum < parseFloat(reqNum)) soft.push(`تحتاج إثبات إنجليزية (${s.lang_req}) — درجتك الحالية ${profile.cert_score} أقل من المطلوب`);
+      else if (!wants('duolingo')) soft.push(`تحتاج إثبات إنجليزية (${s.lang_req}) — شهادتك Duolingo وقد لا تُقبل؛ تأكد من الجهة`);
+    } else if (cert === 'other') {
+      soft.push(`تحتاج إثبات إنجليزية (${s.lang_req}) — لديك شهادة أخرى؛ تأكد من قبولها`);
+    } else {
+      soft.push('تحتاج إثبات إنجليزية (' + s.lang_req + ') — لا تملك شهادة حالياً');
+    }
+  }
   if (s.funding_type === 'self' && (s.cost_egp || 0) > profile.budget_egp) soft.push(`التكلفة التقديرية ${fmtEgp(s.cost_egp)} — فوق ميزانيتك (${fmtEgp(profile.budget_egp)})، والفرق يغطيه العمل الجزئي`);
   if (String(s.test_req || '').trim()) soft.push('يتطلب اختباراً لم تجتزْه بعد (' + s.test_req + ')');
   return { status: hard.length ? 'no' : soft.length ? 'partial' : 'match', reasons: [...hard, ...soft] };
 }
+// ---------- student profile (dashboard-editable; drives scholarship matching) ----------
+const PROFILE_FIELDS = ['ai', 'cs', 'automation', 'business'];
+const PROFILE_CERTS = ['none', 'duolingo', 'ielts', 'other'];
+function numIn(v, cur, min, max) { const n = parseInt(v, 10); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : cur; }
+app.get('/api/admin/student-profile', requireAuth, (req, res) => { res.json(loadStudentProfile()); });
+app.post('/api/admin/student-profile', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const cur = loadStudentProfile();
+  const fieldsRaw = Array.isArray(b.fields) ? b.fields : [];
+  const fields = [...new Set(fieldsRaw.map((f) => {
+    const v = String(f || '').trim().toLowerCase();
+    if (v === 'business-systems' || v === 'business-dev' || v === 'business_development' || v === 'businessdevelopment') return 'business';
+    return v;
+  }).filter((f) => PROFILE_FIELDS.includes(f)))];
+  const cert = PROFILE_CERTS.includes(String(b.cert || '').trim().toLowerCase()) ? String(b.cert).trim().toLowerCase() : (cur.cert || 'none');
+  const profile = {
+    ...cur, // preserves extra stored keys (nationality, savings, countries, ...)
+    grade_pct: numIn(b.grade_pct, cur.grade_pct, 0, 100),
+    age: numIn(b.age, cur.age, 0, 120),
+    budget_egp: Math.max(0, parseInt(b.budget_egp, 10) || cur.budget_egp || 0),
+    fields,
+    stem: b.stem === true || b.stem === 1 || b.stem === '1' || b.stem === 'on',
+    cert,
+    cert_score: String(b.cert_score || '').trim().slice(0, 50),
+    ielts: cert === 'ielts',
+    ielts_ready: cert !== 'none',
+  };
+  db.prepare('UPDATE settings SET student_profile_json=? WHERE id=1').run(JSON.stringify(profile));
+  res.json(profile);
+});
 app.get('/api/admin/scholarships', requireAuth, (req, res) => {
   const profile = loadStudentProfile();
   const rows = db.prepare('SELECT * FROM scholarships ORDER BY sort_order, id').all();

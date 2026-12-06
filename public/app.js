@@ -560,11 +560,51 @@ function renderTab() {
       <div class="card"><h3>تقدّمي</h3>
       <p class="muted">سجل كل الدروس والحلقات اللي خلصتها — عشان تعرف درست قد إيه.</p>
       <div id="progress-box"><p class="muted">جارٍ تحميل تقدّمك…</p></div></div>
+      <div class="card"><h3>برامج دروس الإنجليزية</h3>
+      <p class="muted">اختر برامج BBC اللي تظهر في الدروس والمقاطع الصوتية — البرامج غير المختارة تختفي من صفحتي.</p>
+      <div id="lesson-progs-box"><p class="muted">جارٍ تحميل البرامج…</p></div></div>
       <div class="card"><h3>Learn English</h3>
       <div id="lessons-box"><p class="muted">جارٍ تحميل الدروس…</p></div></div>
+      <div class="card"><h3>بياناتي الدراسية</h3>
+      <p class="muted">بياناتك دي هي اللي بتحدد توافق المنح معك — عدّلها وهتتغير شارات التوافق فوراً.</p>
+      <form id="profile-form" onsubmit="return saveStudentProfile(event)">
+      <div class="be-row"><div><label>التقدير (%)</label><input name="grade_pct" type="number" min="0" max="100" step="1"></div>
+      <div><label>العمر (سنة)</label><input name="age" type="number" min="0" max="120" step="1"></div>
+      <div><label>الميزانية الكلية (جنيه)</label><input name="budget_egp" type="number" min="0" step="1000"></div></div>
+      <label style="display:flex;gap:8px;align-items:center;width:auto;margin-top:10px"><input type="checkbox" name="stem" style="width:auto"> مؤهل هندسي أو علمي سابق (بكالوريوس علوم/هندسة)</label>
+      <div style="margin-top:10px"><label>مجالات الاهتمام</label><div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:6px">
+      <label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" name="fields" value="ai" style="width:auto"> ذكاء اصطناعي</label>
+      <label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" name="fields" value="cs" style="width:auto"> علوم حاسب</label>
+      <label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" name="fields" value="automation" style="width:auto"> أتمتة</label>
+      <label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" name="fields" value="business-systems" style="width:auto"> نظم أعمال</label>
+      <label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" name="fields" value="business-dev" style="width:auto"> تطوير أعمال</label></div></div>
+      <div class="be-row" style="margin-top:10px"><div><label>شهادة الإنجليزية</label><select name="cert"><option value="none">لا يوجد</option><option value="duolingo">Duolingo English Test</option><option value="ielts">IELTS</option><option value="other">أخرى</option></select></div>
+      <div><label>درجة الشهادة (إن وجدت)</label><input name="cert_score" placeholder="مثال: 6.5 أو 105"></div></div>
+      <div style="margin-top:12px"><button>حفظ بياناتي</button></div><p id="profile-msg"></p></form></div>
       <div class="card"><h3>المنح والدراسة في الخارج</h3>
       <div id="scholarships-box"><p class="muted">جارٍ تحميل المنح…</p></div>
       </div>
+      <div class="card"><h3>إضافة / تعديل منحة</h3>
+      <p class="muted">للتعديل اضغط "تعديل" من داخل أي منحة — البيانات تملأ النموذج هنا.</p>
+      <form id="sch-form" onsubmit="return saveScholarship(event)">
+      <input type="hidden" name="id">
+      <div class="be-row"><div><label>اسم المنحة *</label><input name="title" required></div>
+      <div><label>الجهة المانحة</label><input name="provider"></div>
+      <div><label>الدولة</label><input name="country"></div></div>
+      <div class="be-row"><div><label>الموعد النهائي</label><input name="deadline" placeholder="مثال: 15 يناير 2027"></div>
+      <div><label>نوع التمويل</label><select name="funding_type"><option value="full">ممولة بالكامل</option><option value="partial">تمويل جزئي</option><option value="self">على حسابي</option></select></div>
+      <div><label>الحالة</label><select name="status"><option value="open">مفتوحة الآن</option><option value="upcoming">تفتح قريباً</option><option value="closed">مغلقة</option></select></div></div>
+      <div class="be-row"><div><label>رابط المنحة</label><input name="link" placeholder="https://…"></div>
+      <div><label>مجالات المنحة</label><input name="fields" placeholder="مثال: ai, cs — أو all"></div>
+      <div><label>التكلفة التقديرية (جنيه)</label><input name="cost_egp" type="number" min="0" step="1000"></div></div>
+      <div class="be-row"><div><label>الحد الأدنى للتقدير (%)</label><input name="min_grade" type="number" min="0" max="100" step="1"></div>
+      <div><label>الحد الأقصى للسن</label><input name="max_age" type="number" min="0" max="120" step="1"></div>
+      <div><label>متطلب الإنجليزية</label><input name="lang_req" placeholder="مثال: IELTS 6.5"></div></div>
+      <label>الوصف</label><input name="description">
+      <div class="be-row"><div><label>سبب الحظر (إن وجد)</label><input name="blocked_reason"></div>
+      <div><label>اختبار آخر مطلوب</label><input name="test_req" placeholder="مثال: SAT"></div>
+      <div><label style="display:flex;gap:8px;align-items:center;width:auto;margin-top:22px"><input type="checkbox" name="needs_stem" style="width:auto"> تتطلب مؤهلاً هندسياً/علمياً سابقاً</label></div></div>
+      <div style="margin-top:12px"><button>حفظ المنحة</button> <button type="button" class="ghost" onclick="resetSchForm()">مسح النموذج</button></div><p id="sch-msg"></p></form></div>
       <div class="card"><h3>احدث الاخبار</h3>
       <div id="feed-filter" style="margin-bottom:8px"></div>
       <div id="feed-box"><p class="muted">جارٍ تحميل الأخبار…</p></div>
@@ -581,6 +621,8 @@ function renderTab() {
     renderLessons();
     loadAudio();
     loadLessonEpisodes();
+    loadLessonProgrammes();
+    loadProfileForm();
     loadProgress();
     loadScholarships();
     loadFeed(false);
@@ -1380,6 +1422,64 @@ function lessonCurrentEp(slug) { const list = lessonEpList(slug); if (!list.leng
 async function loadLessonEpisodes() {
   try { const d = await api('/api/admin/lesson-episodes'); LESSON_EPS = d.programmes || {}; renderLessons(); } catch {}
 }
+
+// ---------- "تخصيص صفحتي": lesson programme picker + study profile ----------
+let LESSON_PROGS = null; // {programmes:[{id,name,kind}], selected:[...], customized}
+let STUDENT_PROFILE = null;
+async function loadLessonProgrammes() {
+  const box = $('#lesson-progs-box'); if (!box) return;
+  try {
+    const d = await api('/api/admin/lesson-programmes');
+    LESSON_PROGS = d;
+    const sel = new Set(d.selected || []);
+    const row = (id, name, tag) => `<label style="display:flex;gap:6px;align-items:center;width:auto"><input type="checkbox" class="lp-check" value="${esc(id)}" style="width:auto" ${sel.has(id) ? 'checked' : ''}> ${esc(name)} <span class="muted">(${tag})</span></label>`;
+    box.innerHTML = `<div style="display:flex;gap:16px;flex-wrap:wrap">${(d.programmes || []).map((p) => row(p.id, p.name, p.kind === 'audio' ? 'صوتي' : 'دروس')).join('')}${row('general', 'روابط وكورسات عامة', 'بدون برنامج')}</div>
+      <div style="margin-top:12px"><button type="button" onclick="saveLessonProgrammes()">حفظ البرامج</button></div><p id="lp-msg"></p>`;
+    renderLessons();
+  } catch { box.innerHTML = '<p class="muted">تعذّر تحميل البرامج.</p>'; }
+}
+async function saveLessonProgrammes() {
+  const sel = [...document.querySelectorAll('.lp-check:checked')].map((c) => c.value);
+  const msg = $('#lp-msg');
+  try {
+    const d = await api('/api/admin/lesson-programmes', { method: 'POST', body: JSON.stringify({ programmes: sel }) });
+    LESSON_PROGS = { ...(LESSON_PROGS || {}), selected: d.selected };
+    if (msg) msg.textContent = 'تم الحفظ.';
+    renderLessons(); loadAudio(); loadLessonEpisodes();
+  } catch { if (msg) msg.textContent = 'تعذّر الحفظ — حاول مرة أخرى.'; }
+}
+async function loadProfileForm() {
+  try {
+    const p = await api('/api/admin/student-profile');
+    STUDENT_PROFILE = p;
+    const f = $('#profile-form'); if (!f) return;
+    const set = (n, v) => { const el = f.querySelector('[name="' + n + '"]'); if (el) el.value = v ?? ''; };
+    set('grade_pct', p.grade_pct); set('age', p.age); set('budget_egp', p.budget_egp);
+    const stem = f.querySelector('[name="stem"]'); if (stem) stem.checked = !!p.stem;
+    set('cert', p.cert || (p.ielts ? 'ielts' : 'none')); set('cert_score', p.cert_score || '');
+    const fields = new Set(p.fields || []);
+    f.querySelectorAll('input[name="fields"]').forEach((c) => {
+      c.checked = fields.has(c.value) || ((c.value === 'business-systems' || c.value === 'business-dev') && fields.has('business'));
+    });
+  } catch {}
+}
+async function saveStudentProfile(e) {
+  e.preventDefault();
+  const f = e.target;
+  const fields = [...f.querySelectorAll('input[name="fields"]:checked')].map((c) => c.value);
+  const body = {
+    grade_pct: f.grade_pct.value, age: f.age.value, budget_egp: f.budget_egp.value,
+    stem: f.stem.checked, cert: f.cert.value, cert_score: f.cert_score.value, fields,
+  };
+  const msg = $('#profile-msg');
+  try {
+    const p = await api('/api/admin/student-profile', { method: 'POST', body: JSON.stringify(body) });
+    STUDENT_PROFILE = p;
+    if (msg) msg.textContent = 'تم الحفظ — شارات التوافق اتحدثت.';
+    loadScholarships();
+  } catch { if (msg) msg.textContent = 'تعذّر الحفظ — حاول مرة أخرى.'; }
+  return false;
+}
 async function openAudioLesson(prog) {
   if (!AUDIO_DATA) await loadAudio();
   setAudioProg(prog);
@@ -1485,19 +1585,38 @@ function lessonRow(skill, l) {
     <button type="button" class="lesson-type">${SKILL_AR[skill] || skill}</button></span>
     <span>${linkHtml}<br><span class="muted" style="font-size:13px">${esc(l.d)}</span></span></div>`;
 }
+// Which programme a lesson link belongs to: audio lessons map to their podcast
+// programme ('6me'/'tews'); feed lessons map to their own slug; anything else
+// (courses, skills hub) belongs to the 'general' pseudo-programme.
+function lessonProgKey(l) {
+  const slug = lessonSlug(l.u);
+  if (slug && LESSON_AUDIO[slug]) return LESSON_AUDIO[slug];
+  if (slug && LESSON_PROGS && (LESSON_PROGS.programmes || []).some((p) => p.id === slug)) return slug;
+  return 'general';
+}
+function lessonVisible(l) {
+  if (!LESSON_PROGS) return true; // picker not loaded yet -> show everything (as before)
+  return (LESSON_PROGS.selected || []).includes(lessonProgKey(l));
+}
 function renderLessons() {
   const box = $('#lessons-box'); if (!box) return;
   const day = Math.floor(Date.now() / 86400000);
-  const pick = (arr) => arr[day % arr.length];
+  const pick = (arr) => { const a = arr.filter(lessonVisible); return a.length ? a[day % a.length] : null; };
   const core = [
-    lessonRow('listening', pick(BBC_LESSONS.listening)),
-    lessonRow('reading', pick(BBC_LESSONS.reading)),
-    lessonRow('writing', pick(BBC_LESSONS.writing)),
-    lessonRow('speaking', pick(BBC_LESSONS.speaking)),
-  ].join('');
+    ['listening', pick(BBC_LESSONS.listening)],
+    ['reading', pick(BBC_LESSONS.reading)],
+    ['writing', pick(BBC_LESSONS.writing)],
+    ['speaking', pick(BBC_LESSONS.speaking)],
+  ].filter(([, l]) => l).map(([skill, l]) => lessonRow(skill, l));
   const varied = [];
-  for (let i = 0; i < 4; i++) varied.push(lessonRow('varied', BBC_LESSONS.varied[(day * 4 + i) % BBC_LESSONS.varied.length]));
-  box.innerHTML = `<h4>الدروس الأساسية (4)</h4>${core}<h4 style="margin-top:14px">English Skills (4)</h4>${varied.join('')}`;
+  const variedPool = BBC_LESSONS.varied.filter(lessonVisible);
+  for (let i = 0; i < 4 && variedPool.length; i++) varied.push(lessonRow('varied', variedPool[(day * 4 + i) % variedPool.length]));
+  if (!core.length && !varied.length) {
+    box.innerHTML = '<p class="muted">لم تختر أي برامج دروس بعد — اختر برنامجاً أو أكثر من بطاقة "برامج دروس الإنجليزية" فوق.</p>';
+    return;
+  }
+  box.innerHTML = (core.length ? `<h4>الدروس الأساسية (${core.length})</h4>${core.join('')}` : '')
+    + (varied.length ? `<h4 style="margin-top:14px">English Skills (${varied.length})</h4>${varied.join('')}` : '');
 }
 
 // ---------- BBC audio player (6 Minute English + The English We Speak) ----------
@@ -1601,7 +1720,12 @@ function renderAudio() {
   const d = AUDIO_DATA;
   const list = d.episodes[AUDIO_PROG] || [];
   const ep = AUDIO_EP || list[0];
-  if (!ep) { box.innerHTML = '<p class="muted">لا توجد حلقات بعد.</p>'; return; }
+  if (!ep) {
+    box.innerHTML = (d.programmes && Object.keys(d.programmes).length === 0)
+      ? '<p class="muted">لم تختر أي برامج صوتية بعد — فعّل برنامجاً من بطاقة "برامج دروس الإنجليزية".</p>'
+      : '<p class="muted">لا توجد حلقات بعد.</p>';
+    return;
+  }
   AUDIO_EP = ep;
   const todayEp = audioToday(list);
   const badge = todayEp && ep.page_url === todayEp.page_url ? '<span class="audio-badge">مقطع اليوم</span> ' : '';
@@ -1756,7 +1880,14 @@ async function addFeedSource(e) {
   const f = Object.fromEntries(new FormData(e.target));
   const msg = $('#src-msg');
   try { await api('/api/admin/feed-sources', { method: 'POST', body: JSON.stringify(f) }); if (msg) msg.textContent = 'تمت إضافة المصدر.'; e.target.reset(); loadFeed(true); }
-  catch { if (msg) msg.textContent = 'تعذّرت الإضافة — تأكد من الاسم ورابط RSS.'; }
+  catch (err) {
+    if (!msg) return;
+    const m = String((err && err.message) || '');
+    if (m === 'feed_unreachable') msg.textContent = 'تعذّر الوصول للرابط — تأكد إن الرابط شغال.';
+    else if (m === 'feed_no_items') msg.textContent = 'الرابط وصل بس مفيهوش أخبار (مش خلاصة RSS/Atom) — تأكد من رابط الخلاصة.';
+    else if (m === 'duplicate_source') msg.textContent = 'المصدر ده مضاف قبل كده.';
+    else msg.textContent = 'تعذّرت الإضافة — تأكد من الاسم ورابط RSS.';
+  }
   return false;
 }
 function stars(n) { const v = Math.min(5, Math.max(0, +n || 0)); return '★'.repeat(v) + '☆'.repeat(5 - v); }
@@ -1835,7 +1966,7 @@ function openSchModal(id) {
       ${s.description ? `<p style="font-size:15px;line-height:1.7">${esc(s.description)}</p>` : ''}
       ${s.deadline ? `<p class="muted">الموعد النهائي: ${esc(s.deadline)}</p>` : ''}
       ${s.match ? `<div style="margin:10px 0;padding:10px;border:1px solid var(--border);border-radius:10px">${matchBadge(s.match)}${s.match.reasons && s.match.reasons.length ? `<ul style="margin:8px 0 0;padding-right:18px;font-size:14px;line-height:1.8">${s.match.reasons.map((r) => `<li>${esc(r)}</li>`).join('')}</ul>` : '<p class="muted" style="margin:6px 0 0;font-size:14px">متوافقة مع مؤهلك وتقديرك.</p>'}</div>` : ''}
-      ${s.funding_type === 'self' && s.cost_egp ? `<p class="muted">التكلفة التقديرية (ماجستير سنتان، دراسة + معيشة): ${esc(fmtEgpClient(s.cost_egp))} — ميزانيتك 600,000 جنيه، والفرق يغطيه العمل الجزئي.</p>` : ''}
+      ${s.funding_type === 'self' && s.cost_egp ? `<p class="muted">التكلفة التقديرية (ماجستير سنتان، دراسة + معيشة): ${esc(fmtEgpClient(s.cost_egp))}${STUDENT_PROFILE && STUDENT_PROFILE.budget_egp ? ` — ميزانيتك ${esc(fmtEgpClient(STUDENT_PROFILE.budget_egp))}، والفرق يغطيه العمل الجزئي.` : ''}</p>` : ''}
       ${(s.min_grade || s.max_age || s.needs_stem || s.lang_req) ? `<p class="muted" style="font-size:14px">الشروط: ${[s.min_grade ? 'تقدير ≥ ' + s.min_grade + '%' : '', s.max_age ? 'سن ≤ ' + s.max_age : '', s.needs_stem ? 'مؤهل علمي/هندسي سابق' : '', s.lang_req ? 'إنجليزي: ' + s.lang_req : ''].filter(Boolean).join(' • ')}</p>` : ''}
       <p><span class="stars">الأهمية: ${stars(s.importance)}</span> &nbsp; <span class="stars">الملاءمة لي: ${stars(s.suitability)}</span></p>
       ${s.suitability_note ? `<p style="font-size:14px">ليه مناسبة لي؟ ${esc(s.suitability_note)}</p>` : ''}
@@ -1845,6 +1976,7 @@ function openSchModal(id) {
         ${s.apply_requested
           ? `<button disabled>✓ تم تسجيل طلب التقديم</button>`
           : `<button onclick="requestApply(${s.id})">قدّم لي</button>`}
+        <button class="ghost" onclick="editScholarship(${s.id})">تعديل</button>
         <button class="ghost danger-text" onclick="closeSchModal();deleteScholarship(${s.id})">حذف المنحة</button>
       </div>
       ${s.apply_requested
@@ -1869,10 +2001,25 @@ async function requestApply(id) {
     openSchModal(id);
   } catch { alert('تعذّر تسجيل الطلب — حاول مرة أخرى.'); }
 }
-function resetSchForm() { const f = $('#sch-form'); if (f) { f.reset(); f.id.value = ''; } const m = $('#sch-msg'); if (m) m.textContent = ''; }
+function resetSchForm() { const f = $('#sch-form'); if (f) { f.reset(); const hid = f.querySelector('input[name="id"]'); if (hid) hid.value = ''; } const m = $('#sch-msg'); if (m) m.textContent = ''; }
+function editScholarship(id) {
+  const s = ($('#scholarships-box')._all || []).find((x) => x.id === id); if (!s) return;
+  const f = $('#sch-form'); if (!f) return;
+  const set = (n, v) => { const el = f.querySelector('[name="' + n + '"]'); if (!el) return; if (el.type === 'checkbox') el.checked = !!v; else el.value = v ?? ''; };
+  set('id', s.id); set('title', s.title); set('provider', s.provider); set('country', s.country);
+  set('deadline', s.deadline); set('funding_type', s.funding_type); set('status', s.status);
+  set('link', s.link); set('fields', s.fields); set('min_grade', s.min_grade); set('max_age', s.max_age);
+  set('needs_stem', s.needs_stem); set('lang_req', s.lang_req); set('cost_egp', s.cost_egp);
+  set('description', s.description); set('blocked_reason', s.blocked_reason); set('test_req', s.test_req);
+  closeSchModal();
+  const card = f.closest('.card'); if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  const m = $('#sch-msg'); if (m) m.textContent = 'تعديل: ' + s.title;
+}
 async function saveScholarship(e) {
   e.preventDefault();
-  const f = Object.fromEntries(new FormData(e.target));
+  const form = e.target;
+  const f = Object.fromEntries(new FormData(form));
+  f.needs_stem = form.needs_stem ? !!form.needs_stem.checked : false; // unchecked checkboxes are absent from FormData
   const msg = $('#sch-msg');
   try {
     if (f.id) await api('/api/admin/scholarships/' + f.id, { method: 'PUT', body: JSON.stringify(f) });

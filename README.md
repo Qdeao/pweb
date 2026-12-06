@@ -19,11 +19,15 @@ English-learning audio player. One dependency (Express), one database file
   color, background, font, font size, corner radius).
 - **3 languages** — Arabic, English and German, switchable from the site header.
 - **My Page (صفحتي)** — a personal dashboard with:
-  - an RSS/Atom news feed from sources you configure,
+  - an RSS/Atom news feed from sources you configure (add any source from the
+    dashboard — the URL is checked to be a real feed before it is accepted),
   - a scholarships & study-options tracker that matches each entry against your
-    own profile (grade, age, field, budget, language requirements),
+    own profile (grade, age, field, budget, language requirements) — the
+    profile and the scholarship list are both editable from the dashboard,
   - a BBC Learning English audio player (6 Minute English, The English We
-    Speak) with transcripts, playback speed and a study log with progress.
+    Speak) with transcripts, playback speed and a study log with progress —
+    pick which BBC programmes appear from the dashboard picker.
+  - See [Customize My Page](#customize-my-page--تخصيص-صفحتي) below.
 - **Visitor analytics** — privacy-friendly: country only, no IP addresses
   stored. Human / AI-crawler / search-bot classification and referrer domains.
 - **Contact form** — stored in the dashboard, with rate limiting.
@@ -117,6 +121,34 @@ every feature working: a sample about section, sample skills, projects and one
 sample certificate, plus two sample blog posts and six public tech/AI RSS
 sources. Replace or delete it all from the dashboard — nothing is hard-coded.
 The database starts empty apart from this sample content.
+
+## Customize My Page (تخصيص صفحتي)
+
+From the dashboard → "صفحتي" tab, the owner can set their own content
+(single admin per install — settings are per-install, not per-user):
+
+- **News sources** — add any RSS/Atom source (name + URL + category). The URL
+  is fetched and must return a parseable feed with at least one item, otherwise
+  a clear error is shown (`feed_unreachable` / `feed_no_items` /
+  `duplicate_source`). Sources can be enabled/disabled, deleted, and categories
+  marked important. The 6 default sources are only the fresh-install seed.
+- **بياناتي الدراسية (study profile)** — grade %, age, total budget (EGP),
+  fields of interest, previous STEM degree, and English certificate status
+  (none / Duolingo / IELTS / other + score). Saved in
+  `settings.student_profile_json`; scholarship matching recomputes from it on
+  every request. IELTS satisfies a language requirement (unless the score is
+  below the required number); Duolingo/other are flagged as possibly not
+  accepted.
+- **Scholarships** — add/edit/delete entries from the "إضافة / تعديل منحة"
+  form in the same tab (delete asks for confirmation). The self-funded cost
+  line in the details modal uses the owner's saved budget.
+- **English lesson programmes** — checkboxes for the BBC programmes
+  (6 Minute English, The English We Speak, Pronunciation Workshop, LingoHack,
+  English at Work, English at University, Learning English from the News) plus
+  "روابط وكورسات عامة". Stored in `settings.lesson_programmes_json`; unset
+  means all programmes. Deselected programmes disappear from the lessons
+  card, the audio player and the daily rotation; an empty selection shows a
+  clear message instead of breaking.
 
 ## Data & backup
 
